@@ -73,7 +73,7 @@ nav button{white-space:nowrap}nav button.active{background:#0f3f24}
 <div class="muted" style="margin-top:7px">Cadastre fornecedores na aba “Fornecedores”. Para cada produto, preencha os preços disponíveis. O menor fica verde e o maior, vermelho.</div>
 <div id="productTable" style="overflow-x:auto;margin-top:12px"></div>
 <div class="actions no-print">
-<button id="printQuote">Imprimir cotação completa</button><button id="selectForPrint" class="secondary">Selecionar produtos para impressão</button>
+<button id="printQuote">Imprimir cotação completa</button><button id="selectForPrint" class="secondary">Selecionar produtos para impressão</button><button id="showCheapestByVendor" class="secondary">Ver menores preços por fornecedor</button>
 <button id="exportXlsx" class="secondary">Exportar Excel (.xlsx)</button>
 </div>
 </div>
@@ -84,6 +84,12 @@ nav button{white-space:nowrap}nav button.active{background:#0f3f24}
  <div class="actions"><button id="selectAll" class="secondary small">Marcar todos</button><button id="clearAll" class="secondary small">Desmarcar todos</button></div>
  <div id="selectionList"></div>
  <div class="actions"><button id="printSelected">Imprimir selecionados</button></div>
+</div>
+<div id="cheapestVendorPanel" class="card hidden no-print">
+ <div class="itemhead"><h2>Produtos mais baratos por fornecedor</h2><button id="closeCheapestVendor" class="secondary small">Voltar</button></div>
+ <label for="cheapestVendorSelect">Escolha o fornecedor</label>
+ <select id="cheapestVendorSelect"><option value="">Selecione um fornecedor</option></select>
+ <div id="cheapestVendorResults" style="margin-top:12px"></div>
 </div>
 <div id="printSheet" style="display:none"></div>
 </section>
@@ -186,6 +192,35 @@ document.getElementById('printSelected').onclick=()=>{
  document.body.classList.remove('print-selection');
 };
 window.addEventListener('afterprint',()=>document.body.classList.remove('print-selection'));
+
+
+function openCheapestByVendor(){
+ const q=activeQuote();if(!q)return;
+ const sel=document.getElementById('cheapestVendorSelect');
+ sel.innerHTML='<option value="">Selecione um fornecedor</option>'+db.vendors.map(v=>'<option value="'+esc(v.id)+'">'+esc(v.name)+'</option>').join('');
+ document.getElementById('editor').classList.add('hidden');
+ document.getElementById('selectionPanel').classList.add('hidden');
+ document.getElementById('cheapestVendorPanel').classList.remove('hidden');
+ document.getElementById('cheapestVendorResults').innerHTML='<p class="muted">Escolha um fornecedor para ver os produtos em que ele tem o menor preço.</p>';
+ document.getElementById('cheapestVendorPanel').scrollIntoView({behavior:'smooth'});
+}
+function renderCheapestByVendor(){
+ const q=activeQuote(),vendorId=document.getElementById('cheapestVendorSelect').value,el=document.getElementById('cheapestVendorResults');
+ if(!q||!vendorId){el.innerHTML='<p class="muted">Escolha um fornecedor para ver os produtos em que ele tem o menor preço.</p>';return}
+ const vendor=db.vendors.find(v=>v.id===vendorId);if(!vendor){el.innerHTML='<p class="muted">Fornecedor não encontrado.</p>';return}
+ const rows=q.products.map(p=>{
+  const offers=availableOffers(p);
+  if(!offers.length)return null;
+  const min=Math.min(...offers.map(o=>o.price));
+  const own=offers.find(o=>o.vendor.id===vendorId);
+  return own&&own.price===min?{name:p.name,price:own.price}:null;
+ }).filter(Boolean);
+ if(!rows.length){el.innerHTML='<p class="muted">Este fornecedor não tem o menor preço em nenhum produto desta cotação.</p>';return}
+ el.innerHTML='<p><b>'+rows.length+' produto(s)</b> em que <b>'+esc(vendor.name)+'</b> tem o menor preço.</p><div style="overflow-x:auto"><table><thead><tr><th>Produto</th><th>Preço</th></tr></thead><tbody>'+rows.map(r=>'<tr><td>'+esc(r.name)+'</td><td class="best">'+r.price.toLocaleString('pt-BR',{style:'currency',currency:'BRL'})+'</td></tr>').join('')+'</tbody></table></div><p style="margin-top:12px">Total desses produtos: <b>'+rows.reduce((sum,r)=>sum+r.price,0).toLocaleString('pt-BR',{style:'currency',currency:'BRL'})+'</b></p>';
+}
+document.getElementById('showCheapestByVendor').onclick=openCheapestByVendor;
+document.getElementById('closeCheapestVendor').onclick=()=>{document.getElementById('cheapestVendorPanel').classList.add('hidden');document.getElementById('editor').classList.remove('hidden')};
+document.getElementById('cheapestVendorSelect').onchange=renderCheapestByVendor;
 
 document.getElementById('exportXlsx').onclick=exportExcel;
 renderQuotes();renderVendors();
