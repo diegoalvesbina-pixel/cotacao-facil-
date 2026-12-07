@@ -30,6 +30,22 @@ nav{display:flex;gap:7px;overflow:auto;margin-bottom:12px}
 nav button{white-space:nowrap}nav button.active{background:#0f3f24}
 #toast{position:fixed;bottom:14px;left:50%;transform:translateX(-50%);background:#17211b;color:#fff;padding:10px 15px;border-radius:30px;display:none;z-index:8;font-size:13px}
 @media print{header,nav,.no-print,button{display:none!important}body{background:white}main{max-width:none;padding:0}.card{border:0;box-shadow:none;padding:0}input{border:0;padding:0} .item{break-inside:avoid}}
+
+.selection-panel{border:1px solid #dce5dc;border-radius:10px;padding:10px;margin:10px 0}
+.selection-row{display:grid;grid-template-columns:auto minmax(0,1fr);gap:10px;align-items:start;padding:11px 4px;border-bottom:1px solid #e5ebe5}
+.selection-row:last-child{border-bottom:0}
+.selection-row input[type=checkbox]{width:20px;height:20px;margin:2px 0}
+.selection-row .product-info{min-width:0}
+.selection-row select{margin-top:7px}
+.selection-price{font-weight:750;color:#166534}
+@media print{
+ body.print-selection>*{display:none!important}
+ body.print-selection #printSheet{display:block!important}
+ #printSheet{padding:18px;color:#111}
+ #printSheet h1{font-size:20px;margin-bottom:4px}
+ #printSheet table{font-size:12px}
+ #printSheet th,#printSheet td{border:1px solid #bbb;padding:8px}
+}
 </style>
 </head>
 <body>
@@ -57,10 +73,19 @@ nav button{white-space:nowrap}nav button.active{background:#0f3f24}
 <div class="muted" style="margin-top:7px">Cadastre fornecedores na aba “Fornecedores”. Para cada produto, preencha os preços disponíveis. O menor fica verde e o maior, vermelho.</div>
 <div id="productTable" style="overflow-x:auto;margin-top:12px"></div>
 <div class="actions no-print">
-<button id="printQuote">Imprimir</button>
+<button id="printQuote">Imprimir cotação completa</button><button id="selectForPrint" class="secondary">Selecionar produtos para impressão</button>
 <button id="exportXlsx" class="secondary">Exportar Excel (.xlsx)</button>
 </div>
 </div>
+
+<div id="selectionPanel" class="card hidden no-print">
+ <div class="itemhead"><h2>Selecionar produtos para impressão</h2><button id="closeSelection" class="secondary small">Voltar</button></div>
+ <p class="muted">Marque os produtos que deseja incluir. O fornecedor com menor preço será selecionado automaticamente, mas você pode trocar para outro fornecedor.</p>
+ <div class="actions"><button id="selectAll" class="secondary small">Marcar todos</button><button id="clearAll" class="secondary small">Desmarcar todos</button></div>
+ <div id="selectionList"></div>
+ <div class="actions"><button id="printSelected">Imprimir selecionados</button></div>
+</div>
+<div id="printSheet" style="display:none"></div>
 </section>
 <section id="vendors" class="hidden">
 <div class="card">
@@ -111,6 +136,57 @@ let maxCol=col(Math.max(1,db.vendors.length+1)),sheet='<?xml version="1.0" encod
 let files={'[Content_Types].xml':'<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>','_rels/.rels':'<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>','xl/workbook.xml':'<?xml version="1.0" encoding="UTF-8"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Cotação" sheetId="1" r:id="rId1"/></sheets></workbook>','xl/_rels/workbook.xml.rels':'<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>','xl/worksheets/sheet1.xml':'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'+sheet};
 let blob=zipStore(files),a=document.createElement('a'),url=URL.createObjectURL(blob);a.href=url;a.download=q.name.replace(/[^a-z0-9-_]/gi,'_')+'.xlsx';a.click();URL.revokeObjectURL(url);toast('Arquivo Excel gerado.')}
 document.getElementById('printQuote').onclick=()=>window.print();
+
+let printChoices={};
+function availableOffers(p){
+ return db.vendors.map(v=>({vendor:v,price:p.prices[v.id]}))
+  .filter(x=>x.price!==undefined&&x.price!==''&&Number.isFinite(Number(x.price)))
+  .map(x=>({...x,price:Number(x.price)}));
+}
+function cheapestVendor(p){
+ const offers=availableOffers(p).sort((a,b)=>a.price-b.price);
+ return offers.length?offers[0].vendor.id:'';
+}
+function openSelection(){
+ const q=activeQuote();if(!q)return;
+ printChoices={};
+ q.products.forEach(p=>{printChoices[p.id]={checked:false,vendorId:cheapestVendor(p)}});
+ document.getElementById('selectionPanel').classList.remove('hidden');
+ document.getElementById('editor').classList.add('hidden');
+ renderSelection();
+ document.getElementById('selectionPanel').scrollIntoView({behavior:'smooth'});
+}
+function renderSelection(){
+ const q=activeQuote(),el=document.getElementById('selectionList');if(!q)return;
+ if(!q.products.length){el.innerHTML='<p class="muted">Adicione produtos à cotação primeiro.</p>';return}
+ el.innerHTML=q.products.map(p=>{
+  const offers=availableOffers(p),choice=printChoices[p.id]||{checked:false,vendorId:cheapestVendor(p)};
+  const opts=offers.map(o=>'<option value="'+esc(o.vendor.id)+'" '+(choice.vendorId===o.vendor.id?'selected':'')+'>'+esc(o.vendor.name)+' — '+o.price.toLocaleString('pt-BR',{style:'currency',currency:'BRL'})+'</option>').join('');
+  const selected=offers.find(o=>o.vendor.id===choice.vendorId);
+  return '<div class="selection-row"><input type="checkbox" data-select-product="'+p.id+'" '+(choice.checked?'checked':'')+' aria-label="Incluir '+esc(p.name)+'"><div class="product-info"><b>'+esc(p.name)+'</b>'+(offers.length?'<select data-select-vendor="'+p.id+'">'+opts+'</select><div class="muted">Selecionado: <span class="selection-price">'+(selected?selected.price.toLocaleString('pt-BR',{style:'currency',currency:'BRL'}):'')+'</span></div>':'<div class="muted">Nenhum preço informado</div>')+'</div></div>';
+ }).join('');
+ el.querySelectorAll('[data-select-product]').forEach(i=>i.onchange=()=>{printChoices[i.dataset.selectProduct].checked=i.checked});
+ el.querySelectorAll('[data-select-vendor]').forEach(i=>i.onchange=()=>{printChoices[i.dataset.selectVendor].vendorId=i.value;renderSelection()});
+}
+document.getElementById('selectForPrint').onclick=openSelection;
+document.getElementById('closeSelection').onclick=()=>{document.getElementById('selectionPanel').classList.add('hidden');document.getElementById('editor').classList.remove('hidden')};
+document.getElementById('selectAll').onclick=()=>{Object.values(printChoices).forEach(x=>x.checked=true);renderSelection()};
+document.getElementById('clearAll').onclick=()=>{Object.values(printChoices).forEach(x=>x.checked=false);renderSelection()};
+document.getElementById('printSelected').onclick=()=>{
+ const q=activeQuote();if(!q)return;
+ const rows=q.products.filter(p=>printChoices[p.id]?.checked).map(p=>{
+  const v=db.vendors.find(v=>v.id===printChoices[p.id].vendorId),price=v?Number(p.prices[v.id]):NaN;
+  return v&&Number.isFinite(price)?{name:p.name,vendor:v.name,price}:null;
+ }).filter(Boolean);
+ if(!rows.length)return toast('Marque ao menos um produto com preço informado.');
+ const sheet=document.getElementById('printSheet');
+ sheet.innerHTML='<h1>'+esc(q.name)+'</h1><p>Seleção de produtos por fornecedor e menor preço</p><table><thead><tr><th>Produto</th><th>Fornecedor</th><th>Preço</th></tr></thead><tbody>'+rows.map(r=>'<tr><td>'+esc(r.name)+'</td><td>'+esc(r.vendor)+'</td><td>'+r.price.toLocaleString('pt-BR',{style:'currency',currency:'BRL'})+'</td></tr>').join('')+'</tbody></table><p style="margin-top:18px">Total: <b>'+rows.reduce((s,r)=>s+r.price,0).toLocaleString('pt-BR',{style:'currency',currency:'BRL'})+'</b></p>';
+ document.body.classList.add('print-selection');
+ window.print();
+ document.body.classList.remove('print-selection');
+};
+window.addEventListener('afterprint',()=>document.body.classList.remove('print-selection'));
+
 document.getElementById('exportXlsx').onclick=exportExcel;
 renderQuotes();renderVendors();
 if('serviceWorker' in navigator && location.protocol.startsWith('http'))navigator.serviceWorker.register('./sw.js').catch(()=>{});
