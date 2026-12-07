@@ -109,7 +109,7 @@ nav button{white-space:nowrap}nav button.active{background:#0f3f24}
 <script>
 const DBKEY='cotacao-facil-v1';
 let db=load(), currentId=null;
-function load(){try{return JSON.parse(localStorage.getItem(DBKEY))||{vendors:[],quotes:[]}}catch(e){return {vendors:[],quotes:[]}}}
+function load(){try{const data=JSON.parse(localStorage.getItem(DBKEY));if(!data||typeof data!=='object')return {vendors:[],quotes:[]};if(!Array.isArray(data.vendors))data.vendors=[];if(!Array.isArray(data.quotes))data.quotes=[];data.quotes=data.quotes.filter(q=>q&&typeof q==='object').map(q=>({...q,products:Array.isArray(q.products)?q.products:[]}));return data}catch(e){return {vendors:[],quotes:[]}}}
 function save(){localStorage.setItem(DBKEY,JSON.stringify(db))}
 function id(){return Date.now().toString(36)+Math.random().toString(36).slice(2,7)}
 function toast(s){let t=document.getElementById('toast');t.textContent=s;t.style.display='block';setTimeout(()=>t.style.display='none',2300)}
