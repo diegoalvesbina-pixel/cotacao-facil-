@@ -90,6 +90,7 @@ nav button{white-space:nowrap}nav button.active{background:#0f3f24}
  <label for="cheapestVendorSelect">Escolha o fornecedor</label>
  <select id="cheapestVendorSelect"><option value="">Selecione um fornecedor</option></select>
  <div id="cheapestVendorResults" style="margin-top:12px"></div>
+ <div class="actions"><button id="printCheapestVendor">Imprimir lista deste fornecedor</button></div>
 </div>
 <div id="printSheet" style="display:none"></div>
 </section>
@@ -221,6 +222,25 @@ function renderCheapestByVendor(){
 document.getElementById('showCheapestByVendor').onclick=openCheapestByVendor;
 document.getElementById('closeCheapestVendor').onclick=()=>{document.getElementById('cheapestVendorPanel').classList.add('hidden');document.getElementById('editor').classList.remove('hidden')};
 document.getElementById('cheapestVendorSelect').onchange=renderCheapestByVendor;
+
+document.getElementById('printCheapestVendor').onclick=()=>{
+ const q=activeQuote(),vendorId=document.getElementById('cheapestVendorSelect').value;
+ if(!q||!vendorId)return toast('Escolha um fornecedor primeiro.');
+ const vendor=db.vendors.find(v=>v.id===vendorId);if(!vendor)return toast('Fornecedor não encontrado.');
+ const rows=q.products.map(p=>{
+  const offers=availableOffers(p);if(!offers.length)return null;
+  const min=Math.min(...offers.map(o=>o.price));
+  const own=offers.find(o=>o.vendor.id===vendorId);
+  return own&&own.price===min?{name:p.name,price:own.price}:null;
+ }).filter(Boolean);
+ if(!rows.length)return toast('Não há produtos com menor preço para imprimir.');
+ const sheet=document.getElementById('printSheet');
+ sheet.innerHTML='<h1>'+esc(q.name)+'</h1><h2>Produtos com menor preço — '+esc(vendor.name)+'</h2><table><thead><tr><th>Produto</th><th>Fornecedor</th><th>Preço</th></tr></thead><tbody>'+rows.map(r=>'<tr><td>'+esc(r.name)+'</td><td>'+esc(vendor.name)+'</td><td>'+r.price.toLocaleString('pt-BR',{style:'currency',currency:'BRL'})+'</td></tr>').join('')+'</tbody></table><p style="margin-top:18px">Total: <b>'+rows.reduce((sum,r)=>sum+r.price,0).toLocaleString('pt-BR',{style:'currency',currency:'BRL'})+'</b></p>';
+ document.body.classList.add('print-selection');
+ window.print();
+ document.body.classList.remove('print-selection');
+};
+
 
 document.getElementById('exportXlsx').onclick=exportExcel;
 renderQuotes();renderVendors();
