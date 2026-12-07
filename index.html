@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#14532d">
+<link rel="manifest" href="manifest.webmanifest">
+<title>Cotação Fácil</title>
+<style>
+:root{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:#17211b;background:#f4f7f4}
+*{box-sizing:border-box}body{margin:0;padding:0 0 28px}
+header{background:#14532d;color:white;padding:20px 16px 16px;position:sticky;top:0;z-index:3}
+header h1{font-size:22px;margin:0}header p{margin:4px 0 0;font-size:13px;opacity:.85}
+main{max-width:850px;margin:auto;padding:14px}
+.card{background:white;border:1px solid #dce5dc;border-radius:14px;padding:14px;margin:0 0 13px;box-shadow:0 2px 8px #16331b0a}
+h2{font-size:17px;margin:0 0 12px}
+label{display:block;font-size:13px;font-weight:650;margin:10px 0 5px}
+input,select,button{font:inherit}input,select{width:100%;padding:11px;border:1px solid #cbd5cb;border-radius:9px;background:white;min-width:0}
+button{border:0;border-radius:9px;padding:11px 13px;background:#166534;color:white;font-weight:650;cursor:pointer}
+button.secondary{background:#e8f1e9;color:#14532d}button.danger{background:#fee2e2;color:#991b1b}button.small{padding:7px 9px;font-size:12px}
+.row{display:flex;gap:8px;align-items:end}.row>*{flex:1}.row .fit{flex:0 0 auto}
+.actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.muted{color:#637067;font-size:12px}.hidden{display:none!important}
+table{border-collapse:collapse;width:100%;font-size:13px}th,td{padding:9px 7px;border-bottom:1px solid #e5ebe5;text-align:left;vertical-align:middle}
+th{background:#f1f5f1;font-size:12px}td input{padding:8px;font-size:13px}
+.best{background:#dcfce7!important;color:#166534;font-weight:750}.worst{background:#fee2e2!important;color:#991b1b;font-weight:750}
+.item{border:1px solid #e1e8e1;border-radius:10px;padding:10px;margin:8px 0}
+.itemhead{display:flex;justify-content:space-between;gap:8px;align-items:center}
+nav{display:flex;gap:7px;overflow:auto;margin-bottom:12px}
+nav button{white-space:nowrap}nav button.active{background:#0f3f24}
+#toast{position:fixed;bottom:14px;left:50%;transform:translateX(-50%);background:#17211b;color:#fff;padding:10px 15px;border-radius:30px;display:none;z-index:8;font-size:13px}
+@media print{header,nav,.no-print,button{display:none!important}body{background:white}main{max-width:none;padding:0}.card{border:0;box-shadow:none;padding:0}input{border:0;padding:0} .item{break-inside:avoid}}
+</style>
+</head>
+<body>
+<header><h1>📊 Cotação Fácil</h1><p>Suas cotações ficam salvas neste aparelho.</p></header>
+<main>
+<nav class="no-print">
+<button class="active" data-tab="quotes">Cotações</button>
+<button class="secondary" data-tab="vendors">Fornecedores</button>
+</nav>
+<section id="quotes">
+<div class="card">
+<h2>Nova cotação</h2>
+<label for="quoteName">Nome da cotação</label>
+<input id="quoteName" placeholder="Ex.: Adubos, irrigação, peças...">
+<div class="actions"><button id="createQuote">Criar cotação</button></div>
+</div>
+<div class="card">
+<h2>Cotações salvas</h2>
+<div id="quoteList" class="muted">Nenhuma cotação cadastrada.</div>
+</div>
+<div id="editor" class="card hidden">
+<div class="itemhead"><h2 id="editorTitle">Cotação</h2><button id="closeEditor" class="secondary small">Fechar</button></div>
+<label for="productName">Nome do produto</label>
+<div class="row"><input id="productName" placeholder="Digite o produto"><button id="addProduct" class="fit">Adicionar</button></div>
+<div class="muted" style="margin-top:7px">Cadastre fornecedores na aba “Fornecedores”. Para cada produto, preencha os preços disponíveis. O menor fica verde e o maior, vermelho.</div>
+<div id="productTable" style="overflow-x:auto;margin-top:12px"></div>
+<div class="actions no-print">
+<button id="printQuote">Imprimir</button>
+<button id="exportXlsx" class="secondary">Exportar Excel (.xlsx)</button>
+</div>
+</div>
+</section>
+<section id="vendors" class="hidden">
+<div class="card">
+<h2>Fornecedores</h2>
+<label for="vendorName">Nome do fornecedor</label>
+<div class="row"><input id="vendorName" placeholder="Ex.: Agropecuária São José"><button id="addVendor" class="fit">Adicionar</button></div>
+<div id="vendorList" style="margin-top:12px"></div>
+</div>
+</section>
+<div class="card muted">Privacidade: os dados são armazenados localmente no navegador deste aparelho. Não há conta nem sincronização. Evite limpar os dados do Chrome sem antes exportar suas cotações.</div>
+</main>
+<div id="toast"></div>
+<script>
+const DBKEY='cotacao-facil-v1';
+let db=load(), currentId=null;
+function load(){try{return JSON.parse(localStorage.getItem(DBKEY))||{vendors:[],quotes:[]}}catch(e){return {vendors:[],quotes:[]}}}
+function save(){localStorage.setItem(DBKEY,JSON.stringify(db))}
+function id(){return Date.now().toString(36)+Math.random().toString(36).slice(2,7)}
+function toast(s){let t=document.getElementById('toast');t.textContent=s;t.style.display='block';setTimeout(()=>t.style.display='none',2300)}
+function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+function activeQuote(){return db.quotes.find(q=>q.id===currentId)}
+function showTab(tab){document.querySelectorAll('main>section').forEach(x=>x.classList.add('hidden'));document.getElementById(tab).classList.remove('hidden');document.querySelectorAll('nav button').forEach(b=>{b.classList.toggle('active',b.dataset.tab===tab);b.classList.toggle('secondary',b.dataset.tab!==tab)})}
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>showTab(b.dataset.tab));
+document.getElementById('createQuote').onclick=()=>{let n=document.getElementById('quoteName').value.trim();if(!n)return toast('Digite o nome da cotação.');let q={id:id(),name:n,products:[],created:new Date().toISOString()};db.quotes.unshift(q);save();document.getElementById('quoteName').value='';renderQuotes();openQuote(q.id)};
+function renderQuotes(){let el=document.getElementById('quoteList');if(!db.quotes.length){el.textContent='Nenhuma cotação cadastrada.';return}el.innerHTML=db.quotes.map(q=>`<div class="item"><div class="itemhead"><div><b>${esc(q.name)}</b><div class="muted">${q.products.length} produto(s)</div></div><div class="actions"><button class="small" data-open="${q.id}">Abrir</button><button class="small danger" data-del="${q.id}">Excluir</button></div></div></div>`).join('');el.querySelectorAll('[data-open]').forEach(b=>b.onclick=()=>openQuote(b.dataset.open));el.querySelectorAll('[data-del]').forEach(b=>b.onclick=()=>{if(confirm('Excluir esta cotação e seus produtos?')){db.quotes=db.quotes.filter(q=>q.id!==b.dataset.del);save();renderQuotes()}})}
+function openQuote(qid){currentId=qid;document.getElementById('editor').classList.remove('hidden');document.getElementById('editorTitle').textContent=activeQuote().name;renderProducts();document.getElementById('editor').scrollIntoView({behavior:'smooth'})}
+document.getElementById('closeEditor').onclick=()=>{document.getElementById('editor').classList.add('hidden');currentId=null};
+document.getElementById('addProduct').onclick=()=>{let n=document.getElementById('productName').value.trim(),q=activeQuote();if(!q)return;if(!n)return toast('Digite o nome do produto.');q.products.push({id:id(),name:n,prices:{}});document.getElementById('productName').value='';save();renderProducts()};
+function renderProducts(){let q=activeQuote(),el=document.getElementById('productTable');if(!q)return;document.getElementById('editorTitle').textContent=q.name;if(!db.vendors.length){el.innerHTML='<p class="muted">Cadastre fornecedores para começar a comparar preços.</p>';return}if(!q.products.length){el.innerHTML='<p class="muted">Nenhum produto nesta cotação.</p>';return}
+let html='<table><thead><tr><th>Produto</th>'+db.vendors.map(v=>`<th>${esc(v.name)}</th>`).join('')+'<th class="no-print">Ação</th></tr></thead><tbody>';
+q.products.forEach(p=>{let vals=db.vendors.map(v=>{let x=p.prices[v.id];return x!==undefined&&x!==''&&Number.isFinite(Number(x))?Number(x):null}),present=vals.filter(x=>x!==null),min=present.length?Math.min(...present):null,max=present.length?Math.max(...present):null;
+html+=`<tr><td><input aria-label="Produto" data-pname="${p.id}" value="${esc(p.name)}"></td>`;
+db.vendors.forEach((v,i)=>{let x=p.prices[v.id]??'',cls=x!==''&&Number.isFinite(Number(x))?(Number(x)===min?'best':Number(x)===max&&max!==min?'worst':''):'';html+=`<td><input inputmode="decimal" type="number" min="0" step="0.01" class="${cls}" data-price="${p.id}" data-vendor="${v.id}" value="${esc(x)}" placeholder="R$"></td>`});
+html+=`<td class="no-print"><button class="small danger" data-pdel="${p.id}">Excluir</button></td></tr>`});
+html+='</tbody></table>';el.innerHTML=html;
+el.querySelectorAll('[data-pname]').forEach(i=>i.onchange=()=>{let p=q.products.find(p=>p.id===i.dataset.pname);p.name=i.value.trim()||p.name;save()});
+el.querySelectorAll('[data-price]').forEach(i=>i.onchange=()=>{let p=q.products.find(p=>p.id===i.dataset.price),v=i.dataset.vendor;if(i.value==='')delete p.prices[v];else p.prices[v]=i.value;save();renderProducts()});
+el.querySelectorAll('[data-pdel]').forEach(b=>b.onclick=()=>{if(confirm('Excluir este produto?')){q.products=q.products.filter(p=>p.id!==b.dataset.pdel);save();renderProducts()}});
+}
+document.getElementById('addVendor').onclick=()=>{let n=document.getElementById('vendorName').value.trim();if(!n)return toast('Digite o nome do fornecedor.');db.vendors.push({id:id(),name:n});document.getElementById('vendorName').value='';save();renderVendors();renderProducts()};
+function renderVendors(){let el=document.getElementById('vendorList');if(!db.vendors.length){el.innerHTML='<p class="muted">Nenhum fornecedor cadastrado.</p>';return}el.innerHTML=db.vendors.map(v=>`<div class="item row"><input data-vname="${v.id}" value="${esc(v.name)}"><button class="small danger fit" data-vdel="${v.id}">Excluir</button></div>`).join('');el.querySelectorAll('[data-vname]').forEach(i=>i.onchange=()=>{let v=db.vendors.find(v=>v.id===i.dataset.vname);v.name=i.value.trim()||v.name;save();renderVendors();renderProducts()});el.querySelectorAll('[data-vdel]').forEach(b=>b.onclick=()=>{if(confirm('Excluir fornecedor? Os preços dele serão removidos de todos os produtos.')){let vid=b.dataset.vdel;db.vendors=db.vendors.filter(v=>v.id!==vid);db.quotes.forEach(q=>q.products.forEach(p=>delete p.prices[vid]));save();renderVendors();renderProducts()}})}
+function xml(s){return String(s??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&apos;')}
+function col(n){let s='';while(n){let r=(n-1)%26;s=String.fromCharCode(65+r)+s;n=Math.floor((n-1)/26)}return s}
+function crc32(bytes){let c=~0;for(let b of bytes){c^=b;for(let k=0;k<8;k++)c=(c>>>1)^((c&1)?0xEDB88320:0)}return (~c)>>>0}
+function zipStore(files){let enc=new TextEncoder(),parts=[],central=[],offset=0;const u16=n=>[n&255,(n>>>8)&255],u32=n=>[n&255,(n>>>8)&255,(n>>>16)&255,(n>>>24)&255];for(let [name,content] of Object.entries(files)){let nb=enc.encode(name),data=enc.encode(content),crc=crc32(data);let local=new Uint8Array([...u32(0x04034b50),...u16(20),...u16(0),...u16(0),...u16(0),...u16(0),...u32(crc),...u32(data.length),...u32(data.length),...u16(nb.length),...u16(0),...nb,...data]);parts.push(local);let cen=new Uint8Array([...u32(0x02014b50),...u16(20),...u16(20),...u16(0),...u16(0),...u16(0),...u16(0),...u32(crc),...u32(data.length),...u32(data.length),...u16(nb.length),...u16(0),...u16(0),...u16(0),...u16(0),...u32(0),...u32(offset),...nb]);central.push(cen);offset+=local.length}let csize=central.reduce((a,b)=>a+b.length,0),count=central.length;let end=new Uint8Array([...u32(0x06054b50),...u16(0),...u16(0),...u16(count),...u16(count),...u32(csize),...u32(offset),...u16(0)]);return new Blob([...parts,...central,end],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'})}
+function exportExcel(){let q=activeQuote();if(!q)return;let rows=[['Produto',...db.vendors.map(v=>v.name)]];q.products.forEach(p=>rows.push([p.name,...db.vendors.map(v=>p.prices[v.id]??'')]));let sheetRows=rows.map((r,ri)=>'<row r="'+(ri+1)+'">'+r.map((v,ci)=>{let ref=col(ci+1)+(ri+1);let val=String(v??'');return '<c r="'+ref+'" t="inlineStr"><is><t>'+xml(val)+'</t></is></c>'}).join('')+'</row>').join('');
+let maxCol=col(Math.max(1,db.vendors.length+1)),sheet='<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><dimension ref="A1:'+maxCol+Math.max(1,rows.length)+'"/><sheetViews><sheetView workbookViewId="0"/></sheetViews><sheetFormatPr defaultRowHeight="18"/><sheetData>'+sheetRows+'</sheetData></worksheet>';
+let files={'[Content_Types].xml':'<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>','_rels/.rels':'<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>','xl/workbook.xml':'<?xml version="1.0" encoding="UTF-8"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Cotação" sheetId="1" r:id="rId1"/></sheets></workbook>','xl/_rels/workbook.xml.rels':'<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>','xl/worksheets/sheet1.xml':'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'+sheet};
+let blob=zipStore(files),a=document.createElement('a'),url=URL.createObjectURL(blob);a.href=url;a.download=q.name.replace(/[^a-z0-9-_]/gi,'_')+'.xlsx';a.click();URL.revokeObjectURL(url);toast('Arquivo Excel gerado.')}
+document.getElementById('printQuote').onclick=()=>window.print();
+document.getElementById('exportXlsx').onclick=exportExcel;
+renderQuotes();renderVendors();
+if('serviceWorker' in navigator && location.protocol.startsWith('http'))navigator.serviceWorker.register('./sw.js').catch(()=>{});
+</script>
+</body></html>
