@@ -72,10 +72,26 @@ nav button{white-space:nowrap}nav button.active{background:#0f3f24}
 @media(min-width:700px){.product-cards{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:420px){.product-card{padding:10px}.supplier-price-line{display:block}.supplier-price-total{text-align:left;margin-top:5px}}
 
+
+#authGate .card{margin:0}
+#authGate button{width:100%}
+body.auth-locked main,body.auth-locked header{display:none}
+body.auth-locked{background:#f4f7f4}
+.sync-status{font-size:12px;color:#e5f5e8;margin-top:4px}
 </style>
 </head>
 <body>
-<header><h1>📊 Cotação Fácil</h1><p>Suas cotações ficam salvas neste aparelho.</p></header>
+<header><h1>📊 Cotação Fácil</h1><p id="appSubtitle">Cotações sincronizadas com segurança.</p><button id="logoutBtn" class="secondary small" style="float:right;margin-top:-34px;display:none">Sair</button></header>
+<section id="authGate" style="max-width:520px;margin:28px auto;padding:18px">
+ <div class="card">
+  <h2>Acesse suas cotações</h2>
+  <p class="muted">Entre com seu e-mail para manter as mesmas cotações sincronizadas entre seus aparelhos. Você receberá um link de acesso por e-mail, sem precisar criar senha.</p>
+  <label for="authEmail">E-mail</label>
+  <input id="authEmail" type="email" autocomplete="email" value="dgobina99@gmail.com" placeholder="seu@email.com">
+  <div class="actions"><button id="sendLoginLink">Enviar link de acesso</button></div>
+  <p id="authMessage" class="muted" aria-live="polite"></p>
+ </div>
+</section>
 <main>
 <nav class="no-print">
 <button class="active" data-tab="quotes">Cotações</button>
@@ -140,7 +156,74 @@ nav button{white-space:nowrap}nav button.active{background:#0f3f24}
 </main>
 <div id="printSheet" style="display:none"></div>
 <div id="toast"></div>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script>
+const SUPABASE_URL='https://qemoxwiccvrqqudgmfif.supabase.co';
+const SUPABASE_KEY='sb_publishable_rJp10QnW5gV9rnJJxvEcPw_1_LKkMGJ';
+const supabaseClient=window.supabase.createClient(SUPABASE_URL,SUPABASE_KEY);
+let cloudUser=null,cloudSyncTimer=null,cloudBusy=false;
+function authMessage(message,isError=false){const el=document.getElementById('authMessage');if(el){el.textContent=message;el.style.color=isError?'#b91c1c':''}}
+function showAuth(locked){document.body.classList.toggle('auth-locked',locked);document.getElementById('authGate').style.display=locked?'block':'none';document.getElementById('logoutBtn').style.display=locked?'none':'inline-block'}
+async function sendLoginLink(){
+ const email=document.getElementById('authEmail').value.trim();
+ if(!email)return authMessage('Digite seu e-mail.',true);
+ const button=document.getElementById('sendLoginLink');button.disabled=true;authMessage('Enviando link de acesso...');
+ try{
+  const {error}=await supabaseClient.auth.signInWithOtp({email,options:{emailRedirectTo:location.origin+location.pathname}});
+  if(error)throw error;
+  authMessage('Link enviado! Abra sua caixa de entrada e clique no link para entrar. Confira também o spam.');
+ }catch(e){console.error(e);authMessage('Não foi possível enviar: '+(e.message||'erro desconhecido'),true)}
+ finally{button.disabled=false}
+}
+document.getElementById('sendLoginLink').addEventListener('click',sendLoginLink);
+document.getElementById('authEmail').addEventListener('keydown',e=>{if(e.key==='Enter')sendLoginLink()});
+document.getElementById('logoutBtn').addEventListener('click',async()=>{await supabaseClient.auth.signOut();cloudUser=null;showAuth(true);authMessage('Você saiu da sua conta.')});
+async function syncCloud(){
+ if(!cloudUser||!navigator.onLine||cloudBusy)return;
+ cloudBusy=true;
+ try{
+  const {error}=await supabaseClient.from('cotacao_data').upsert({user_id:cloudUser.id,data:db,updated_at:new Date().toISOString()},{onConflict:'user_id'});
+  if(error)throw error;
+  localStorage.setItem('cotacao-facil-cloud-owner',cloudUser.id);
+  document.getElementById('appSubtitle').textContent='Sincronizado com a nuvem · '+cloudUser.email;
+ }catch(e){console.error('Falha na sincronização:',e);document.getElementById('appSubtitle').textContent='Salvo neste aparelho. Aguardando sincronização.'}
+ finally{cloudBusy=false}
+}
+function scheduleCloudSync(){
+ if(!cloudUser)return;
+ clearTimeout(cloudSyncTimer);
+ cloudSyncTimer=setTimeout(syncCloud,900);
+}
+async function startCloudSession(user){
+ cloudUser=user;showAuth(false);
+ document.getElementById('appSubtitle').textContent='Conectando suas cotações...';
+ try{
+  const {data,error}=await supabaseClient.from('cotacao_data').select('data,updated_at').eq('user_id',user.id).maybeSingle();
+  if(error)throw error;
+  const owner=localStorage.getItem('cotacao-facil-cloud-owner');
+  if(data&&data.data&&owner!==user.id){
+    db=loadBackupData(data.data);localStorage.setItem(DBKEY,JSON.stringify(db));
+    renderQuotes();renderVendors();if(currentId&&db.quotes.some(q=>q.id===currentId))openQuote(currentId);else currentId=null;
+    localStorage.setItem('cotacao-facil-cloud-owner',user.id);
+  }else if(data&&data.data&&owner===user.id){
+    db=loadBackupData(data.data);localStorage.setItem(DBKEY,JSON.stringify(db));
+    renderQuotes();renderVendors();if(currentId&&db.quotes.some(q=>q.id===currentId))openQuote(currentId);else currentId=null;
+  }else{
+    await syncCloud();
+  }
+  document.getElementById('appSubtitle').textContent='Sincronizado com a nuvem · '+user.email;
+ }catch(e){console.error('Erro ao carregar dados da nuvem:',e);document.getElementById('appSubtitle').textContent='Erro ao conectar. Seus dados locais continuam preservados.';toast('Não foi possível carregar a nuvem. Tente atualizar a página.')}
+}
+supabaseClient.auth.onAuthStateChange((event,session)=>{
+ if(session?.user){setTimeout(()=>startCloudSession(session.user),0)}
+ else if(event==='SIGNED_OUT'){cloudUser=null;showAuth(true)}
+});
+(async()=>{
+ showAuth(true);
+ const {data:{session}}=await supabaseClient.auth.getSession();
+ if(session?.user)await startCloudSession(session.user);
+})();
+window.addEventListener('online',()=>{if(cloudUser)syncCloud()});
 const DBKEY='cotacao-facil-v1';
 const IMPORT_KEY='cotacao-facil-import-2026-12';
 const IMPORT_DATA={"vendors":[],"quotes":[{"id":"imp-irrigacao","name":"Irrigação","products":[],"created":"2026-12-07T00:00:00.000Z"},{"id":"imp-pecas-e-conexoes","name":"Peças e Conexões","products":[{"name":"abraçadeira 4 (117 a 102mm) bicromatizada","quantity":2,"unit":"un","prices":{}},{"name":"adap. sold 100 x 4","quantity":4,"unit":"un","prices":{}},{"name":"adap. sold 32 x 1 (azul) spezzia","quantity":6,"unit":"un","prices":{}},{"name":"adap. sold 75 x 2","quantity":1,"unit":"un","prices":{}},{"name":"bomba centr. megabloc 050 - 032 - 200 (Rt180) 10cv monofásica ksb","quantity":1,"unit":"un","prices":{}},{"name":"bucha red. galvanizada 1/2 x 1/4","quantity":2,"unit":"un","prices":{}},{"name":"bucha red. rosca 1 x 1/2","quantity":2,"unit":"un","prices":{}},{"name":"bucha red 1.1/2 x 1","quantity":1,"unit":"un","prices":{}},{"name":"chave de fluxo 220v","quantity":1,"unit":"un","prices":{}},{"name":"chave de partida estrela triângulo 10hp/30 amp lombard","quantity":1,"unit":"un","prices":{}},{"name":"conj. filtragem fa11/2 (ent/sai 3) bsp (retro 2) c/ 01 ft50 hidrosolo","quantity":1,"unit":"un","prices":{}},{"name":"curva 45 sold 100mm PN 80","quantity":1,"unit":"un","prices":{}},{"name":"curva 45 sold 75mm pn80","quantity":2,"unit":"un","prices":{}},{"name":"curva 90 sold 100mm pn80","quantity":1,"unit":"un","prices":{}},{"name":"curva 90 sold 75mm pn80","quantity":1,"unit":"un","prices":{}},{"name":"joelho 90 sold. 32mm (azul)","quantity":6,"unit":"un","prices":{}},{"name":"Luva m/f excêntrica 4 x 2","quantity":1,"unit":"un","prices":{}},{"name":"luva sold. 100mm pn80","quantity":2,"unit":"un","prices":{}},{"name":"manômetro inox 0 - 10 bar","quantity":2,"unit":"un","prices":{}},{"name":"niple galvanizado 1","quantity":3,"unit":"un","prices":{}},{"name":"niple red. galvanizado 2 x 1.1/4","quantity":1,"unit":"un","prices":{}},{"name":"niple rosca dupla 2","quantity":1,"unit":"un","prices":{}},{"name":"niple simples 4 (mangote)","quantity":2,"unit":"un","prices":{}},{"name":"registro esfera metal PN25 1","quantity":2,"unit":"un","prices":{}},{"name":"registro esfera sold. 32mm","quantity":1,"unit":"un","prices":{}},{"name":"registro gaveta 1","quantity":1,"unit":"un","prices":{}},{"name":"registro gaveta 2","quantity":2,"unit":"un","prices":{}},{"name":"rotâmetro 1\" (32mm) sold vazão 300 a 3000l/h","quantity":1,"unit":"un","prices":{}},{"name":"te galvanizado fff 90 1","quantity":1,"unit":"un","prices":{}},{"name":"te sold. c/ rosca 100 x 1.1/2","quantity":1,"unit":"un","prices":{}},{"name":"te sold. c/ rosca 75 x 1","quantity":1,"unit":"un","prices":{}},{"name":"te sold. red. 100 x 32 mm","quantity":1,"unit":"un","prices":{}},{"name":"te sold red. 75x32mm","quantity":2,"unit":"un","prices":{}},{"name":"tubo flexível pesado mangote 4 laranja","quantity":4,"unit":"mt","prices":{}},{"name":"tubo PVC sold. 100mm pn80","quantity":1,"unit":"un","prices":{}},{"name":"tubo PVC sold. 32mm pn60","quantity":1,"unit":"un","prices":{}},{"name":"tubo PVC sold. 75mm pn80","quantity":1,"unit":"un","prices":{}},{"name":"união assento bronze galvanizado 2","quantity":2,"unit":"un","prices":{}},{"name":"válvula de poço 1 (bronze)","quantity":1,"unit":"un","prices":{}},{"name":"válvula de poço 4 (alumínio)","quantity":1,"unit":"un","prices":{}}],"created":"2026-12-07T00:00:00.000Z"},{"id":"imp-tubulacao","name":"Tubulação","products":[{"name":"tubo PVC sold. 25mm pn60","quantity":43,"unit":"un","prices":{}},{"name":"tubo PVC sold. 32mm pn60","quantity":24,"unit":"un","prices":{}},{"name":"tubo PVC sold. 35mm pn60","quantity":27,"unit":"un","prices":{}},{"name":"tubo PVC sold. 50mm pn60","quantity":40,"unit":"un","prices":{}},{"name":"tubo PVC sold. 75mm pn60","quantity":80,"unit":"un","prices":{}},{"name":"tubo geniun MD PC 160/1.6L - 0,63MM 40CM","quantity":22400,"unit":"mt","prices":{}}],"created":"2026-12-07T00:00:00.000Z"},{"id":"imp-conexoes-adutora","name":"Conexões Adutora","products":[{"name":"curva 90 sold. 75mm pn80","quantity":3,"unit":"un","prices":{}},{"name":"luva sold. 75mm pn80","quantity":2,"unit":"un","prices":{}},{"name":"te sold. 75mm","quantity":2,"unit":"un","prices":{}}],"created":"2026-12-07T00:00:00.000Z"},{"id":"imp-conexoes-linha-de-derivacao","name":"Conexões linha de derivação","products":[{"name":"joelho 90 sold. 25mm (azul)","quantity":4,"unit":"un","prices":{}},{"name":"luva red. sold. 32 x 25mm (azul)","quantity":8,"unit":"un","prices":{}},{"name":"luva red. sold. 35 x 32mm","quantity":8,"unit":"un","prices":{}},{"name":"luva red. sold. 50 x 35mm","quantity":8,"unit":"un","prices":{}},{"name":"luva red. sold. 75 x 50mm","quantity":8,"unit":"un","prices":{}},{"name":"registro esfera sold. 25mm","quantity":8,"unit":"un","prices":{}},{"name":"te sold. 75mm","quantity":6,"unit":"un","prices":{}}],"created":"2026-12-07T00:00:00.000Z"},{"id":"imp-conexoes-tubo-gotejador","name":"Conexões tubo gotejador","products":[{"name":"chula unilateral (cartola) 16mm","quantity":300,"unit":"un","prices":{}},{"name":"conector 16mm c/ anel liso","quantity":300,"unit":"un","prices":{}},{"name":"fim de linha 16mm c/ anel liso","quantity":300,"unit":"un","prices":{}},{"name":"união 16mm c/ anel liso","quantity":45,"unit":"un","prices":{}}],"created":"2026-12-07T00:00:00.000Z"},{"id":"imp-pecas-e-conexoes-cavaletes","name":"Peças e Conexões cavaletes","products":[{"name":"joelho 90 sold. 75mm (azul)","quantity":6,"unit":"un","prices":{}},{"name":"joelho 90 sold. 75mm ri 1 PN125","quantity":6,"unit":"un","prices":{}},{"name":"registro de esfera sold 75mm","quantity":4,"unit":"un","prices":{}},{"name":"te sold. 75mm","quantity":2,"unit":"un","prices":{}},{"name":"ventosa dupla ação 1","quantity":4,"unit":"un","prices":{}},{"name":"ventosa tripla ação 1","quantity":2,"unit":"un","prices":{}}],"created":"2026-12-07T00:00:00.000Z"},{"id":"imp-pecas-e-conexoes-sistema-automatizacao","name":"Peças e Conexões sistema automatização","products":[{"name":"adap. sold. 75 x 3","quantity":12,"unit":"un","prices":{}},{"name":"controlador 6 est. esp tm2 230v (wi-fi)","quantity":1,"unit":"un","prices":{}},{"name":"micro tubo 4/7 mm","quantity":1200,"unit":"mt","prices":{}},{"name":"niple galvanizado 2","quantity":1,"unit":"un","prices":{}},{"name":"painel de comando automação hidráulica 6 setores","quantity":1,"unit":"un","prices":{}},{"name":"painel de partida automatizado 10cv mono","quantity":1,"unit":"un","prices":{}},{"name":"painel retro lavagem 2 filtros","quantity":1,"unit":"un","prices":{}},{"name":"piloto regulador Pc - x - a - p","quantity":1,"unit":"un","prices":{}},{"name":"relé hidráulico (galit)","quantity":6,"unit":"un","prices":{}},{"name":"solenóide 03 vias no 24vca c/ base","quantity":1,"unit":"un","prices":{}},{"name":"válvula hidráulica plástica s 205 2 c/ fecho","quantity":7,"unit":"un","prices":{}}],"created":"2026-12-07T00:00:00.000Z"},{"id":"imp-pecas-e-conexoes-fertirrigacao","name":"Peças e Conexões fertirrigacao","products":[{"name":"bomba centr. b14 - 1010e8 1cv mono","quantity":1,"unit":"un","prices":{}},{"name":"caixa fértil c/ filtro 1000L","quantity":1,"unit":"un","prices":{}},{"name":"chave de partida pdwm 220 1.5cv mono","quantity":1,"unit":"un","prices":{}}],"created":"2026-12-07T00:00:00.000Z"},{"id":"imp-pecas-e-acessorios-de-montagem","name":"Peças e acessórios de montagem","products":[{"name":"adesivo plast. ultra forte p/ PVC 475ml spezzia","quantity":2,"unit":"un","prices":{}},{"name":"adesivo PVC extra forte 850g firmex","quantity":1,"unit":"un","prices":{}},{"name":"adesivo PVC incolor 850g firmex","quantity":1,"unit":"un","prices":{}},{"name":"estopa 500g","quantity":1,"unit":"un","prices":{}},{"name":"fita isolante 18mm x 5mt","quantity":2,"unit":"un","prices":{}},{"name":"fita veda rosca 18mm x 50mt","quantity":2,"unit":"un","prices":{}},{"name":"lixa","quantity":15,"unit":"un","prices":{}},{"name":"pincel","quantity":1,"unit":"un","prices":{}}],"created":"2026-12-07T00:00:00.000Z"},{"id":"imp-outros-itens","name":"Outros itens","products":[{"name":"curva 90 sold. 75mm pn 40","quantity":1,"unit":"un","prices":{}},{"name":"tubo PVC sold. 75mm pn 40","quantity":73,"unit":"un","prices":{}}],"created":"2026-12-07T00:00:00.000Z"}]};
@@ -150,7 +233,7 @@ if(localStorage.getItem(IMPORT_KEY)!=='done'){
 }
 let db=load(), currentId=null, expandedProductIds=new Set();
 function load(){try{const raw=localStorage.getItem(DBKEY);if(!raw)return {vendors:[],quotes:[]};const data=JSON.parse(raw);if(!data||typeof data!=='object'||Array.isArray(data))return {vendors:[],quotes:[]};const vendors=(Array.isArray(data.vendors)?data.vendors:[]).filter(v=>v&&typeof v==='object').map(v=>({...v,id:v.id||id(),name:String(v.name||'Fornecedor')}));const quotes=(Array.isArray(data.quotes)?data.quotes:[]).filter(q=>q&&typeof q==='object').map(q=>({...q,id:q.id||id(),name:String(q.name||'Cotação sem nome'),products:(Array.isArray(q.products)?q.products:[]).filter(p=>p&&typeof p==='object').map(p=>({...p,id:p.id||id(),name:String(p.name||'Produto sem nome'),quantity:Number(p.quantity)>0?Number(p.quantity):1,unit:String(p.unit||'un'),prices:p.prices&&typeof p.prices==='object'&&!Array.isArray(p.prices)?p.prices:{}}))}));return {vendors,quotes}}catch(e){console.error('Erro ao ler cotações salvas:',e);return {vendors:[],quotes:[]}}}
-function save(){try{localStorage.setItem(DBKEY,JSON.stringify(db));return true}catch(e){console.error('Erro ao salvar cotações:',e);toast('Não foi possível salvar. Verifique o espaço disponível no navegador.');return false}}
+function save(){try{localStorage.setItem(DBKEY,JSON.stringify(db));scheduleCloudSync();return true}catch(e){console.error('Erro ao salvar cotações:',e);toast('Não foi possível salvar. Verifique o espaço disponível no navegador.');return false}}
 function id(){return Date.now().toString(36)+Math.random().toString(36).slice(2,7)}
 function toast(s){let t=document.getElementById('toast');t.textContent=s;t.style.display='block';setTimeout(()=>t.style.display='none',2300)}
 function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
