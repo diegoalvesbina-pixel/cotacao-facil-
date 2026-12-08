@@ -74,24 +74,28 @@ nav button{white-space:nowrap}nav button.active{background:#0f3f24}
 
 
 #authGate .card{margin:0}
-#authGate button{width:100%}
+#authGate button{width:100%}#passwordPanel{max-width:520px;margin:12px auto;padding:0 18px}#passwordPanel .card{margin:0}
 body.auth-locked main,body.auth-locked header{display:none}
 body.auth-locked{background:#f4f7f4}
 .sync-status{font-size:12px;color:#e5f5e8;margin-top:4px}
 </style>
 </head>
 <body>
-<header><h1>📊 Cotação Fácil</h1><p id="appSubtitle">Cotações sincronizadas com segurança.</p><button id="logoutBtn" class="secondary small" style="float:right;margin-top:-34px;display:none">Sair</button></header>
+<header><h1>📊 Cotação Fácil</h1><p id="appSubtitle">Cotações sincronizadas com segurança.</p><button id="accountBtn" class="secondary small" style="float:right;margin-top:-34px;display:none;margin-right:54px">Senha</button><button id="logoutBtn" class="secondary small" style="float:right;margin-top:-34px;display:none">Sair</button></header>
 <section id="authGate" style="max-width:520px;margin:28px auto;padding:18px">
  <div class="card">
   <h2>Acesse suas cotações</h2>
-  <p class="muted">Entre com seu e-mail para manter as mesmas cotações sincronizadas entre seus aparelhos. Você receberá um link de acesso por e-mail, sem precisar criar senha.</p>
+  <p class="muted">Entre com seu e-mail e senha. No primeiro acesso, você pode criar sua conta. Sua sessão ficará salva neste aparelho.</p>
   <label for="authEmail">E-mail</label>
   <input id="authEmail" type="email" autocomplete="email" value="dgobina99@gmail.com" placeholder="seu@email.com">
-  <div class="actions"><button id="sendLoginLink">Enviar link de acesso</button></div>
+  <label for="authPassword">Senha</label>
+  <input id="authPassword" type="password" autocomplete="current-password" placeholder="Digite sua senha">
+  <div class="actions"><button id="passwordLogin">Entrar</button><button id="createAccount" class="secondary">Criar conta</button></div>
+  <div class="actions"><button id="forgotPassword" class="secondary">Esqueci minha senha</button><button id="sendLoginLink" class="secondary">Acesso por link (primeiro acesso)</button></div>
   <p id="authMessage" class="muted" aria-live="polite"></p>
  </div>
 </section>
+<section id="passwordPanel" class="hidden"><div class="card"><h2>Definir ou alterar senha</h2><p class="muted">Como você já entrou pelo link enviado ao e-mail, pode cadastrar uma senha agora. Depois, use apenas e-mail e senha para entrar.</p><label for="newPassword">Nova senha (mínimo de 6 caracteres)</label><input id="newPassword" type="password" autocomplete="new-password" placeholder="Crie uma senha"><div class="actions"><button id="savePassword">Salvar senha</button><button id="closePasswordPanel" class="secondary">Fechar</button></div><p id="passwordMessage" class="muted" aria-live="polite"></p></div></section>
 <main>
 <nav class="no-print">
 <button class="active" data-tab="quotes">Cotações</button>
@@ -152,7 +156,7 @@ body.auth-locked{background:#f4f7f4}
 <div id="vendorList" style="margin-top:12px"></div>
 </div>
 </section>
-<div class="card muted">Privacidade: os dados são armazenados localmente no navegador deste aparelho. Não há conta nem sincronização. Evite limpar os dados do Chrome sem antes exportar suas cotações.</div>
+<div class="card muted">Privacidade: suas cotações ficam salvas neste aparelho e sincronizadas com sua conta na nuvem. Mantenha sua senha em segurança e faça backups periódicos.</div>
 </main>
 <div id="printSheet" style="display:none"></div>
 <div id="toast"></div>
@@ -163,7 +167,7 @@ const SUPABASE_KEY='sb_publishable_rJp10QnW5gV9rnJJxvEcPw_1_LKkMGJ';
 const supabaseClient=window.supabase.createClient(SUPABASE_URL,SUPABASE_KEY);
 let cloudUser=null,cloudSyncTimer=null,cloudBusy=false;
 function authMessage(message,isError=false){const el=document.getElementById('authMessage');if(el){el.textContent=message;el.style.color=isError?'#b91c1c':''}}
-function showAuth(locked){document.body.classList.toggle('auth-locked',locked);document.getElementById('authGate').style.display=locked?'block':'none';document.getElementById('logoutBtn').style.display=locked?'none':'inline-block'}
+function showAuth(locked){document.body.classList.toggle('auth-locked',locked);document.getElementById('authGate').style.display=locked?'block':'none';document.getElementById('logoutBtn').style.display=locked?'none':'inline-block';document.getElementById('accountBtn').style.display=locked?'none':'inline-block'}
 async function sendLoginLink(){
  const email=document.getElementById('authEmail').value.trim();
  if(!email)return authMessage('Digite seu e-mail.',true);
@@ -176,6 +180,43 @@ async function sendLoginLink(){
  finally{button.disabled=false}
 }
 document.getElementById('sendLoginLink').addEventListener('click',sendLoginLink);
+async function passwordLogin(){
+ const email=document.getElementById('authEmail').value.trim(),password=document.getElementById('authPassword').value;
+ if(!email||!password)return authMessage('Informe seu e-mail e sua senha.',true);
+ const b=document.getElementById('passwordLogin');b.disabled=true;authMessage('Entrando...');
+ try{const {error}=await supabaseClient.auth.signInWithPassword({email,password});if(error)throw error;authMessage('Login realizado!')}
+ catch(e){authMessage(e.message==='Invalid login credentials'?'E-mail ou senha incorretos. Se ainda não cadastrou uma senha, use Acesso por link e depois toque em Senha.':(e.message||'Não foi possível entrar.'),true)}
+ finally{b.disabled=false}
+}
+async function createAccount(){
+ const email=document.getElementById('authEmail').value.trim(),password=document.getElementById('authPassword').value;
+ if(!email||!password)return authMessage('Informe e-mail e senha para criar a conta.',true);
+ if(password.length<6)return authMessage('A senha precisa ter pelo menos 6 caracteres.',true);
+ const b=document.getElementById('createAccount');b.disabled=true;authMessage('Criando conta...');
+ try{const {data,error}=await supabaseClient.auth.signUp({email,password,options:{emailRedirectTo:location.origin+location.pathname}});if(error)throw error;
+ if(data.session){authMessage('Conta criada! Entrando...')}else{authMessage('Conta criada. Confira seu e-mail e confirme o cadastro; depois entre com sua senha.')}}
+ catch(e){authMessage(e.message||'Não foi possível criar a conta.',true)}
+ finally{b.disabled=false}
+}
+async function forgotPassword(){
+ const email=document.getElementById('authEmail').value.trim();if(!email)return authMessage('Informe seu e-mail primeiro.',true);
+ try{const {error}=await supabaseClient.auth.resetPasswordForEmail(email,{redirectTo:location.origin+location.pathname});if(error)throw error;authMessage('Enviamos um link para redefinir sua senha. Confira o e-mail e o spam.')}
+ catch(e){authMessage(e.message||'Não foi possível enviar a redefinição.',true)}
+}
+document.getElementById('passwordLogin').addEventListener('click',passwordLogin);
+document.getElementById('createAccount').addEventListener('click',createAccount);
+document.getElementById('forgotPassword').addEventListener('click',forgotPassword);
+document.getElementById('authPassword').addEventListener('keydown',e=>{if(e.key==='Enter')passwordLogin()});
+document.getElementById('accountBtn').addEventListener('click',()=>{document.getElementById('passwordPanel').classList.toggle('hidden');document.getElementById('passwordPanel').scrollIntoView({behavior:'smooth'})});
+document.getElementById('closePasswordPanel').addEventListener('click',()=>document.getElementById('passwordPanel').classList.add('hidden'));
+document.getElementById('savePassword').addEventListener('click',async()=>{
+ const password=document.getElementById('newPassword').value,msg=document.getElementById('passwordMessage');
+ if(password.length<6){msg.textContent='A senha precisa ter pelo menos 6 caracteres.';return}
+ const b=document.getElementById('savePassword');b.disabled=true;msg.textContent='Salvando senha...';
+ try{const {error}=await supabaseClient.auth.updateUser({password});if(error)throw error;msg.textContent='Senha cadastrada com sucesso! Nos próximos acessos, use e-mail e senha.';document.getElementById('newPassword').value=''}
+ catch(e){msg.textContent=e.message||'Não foi possível salvar a senha.'}
+ finally{b.disabled=false}
+});
 document.getElementById('authEmail').addEventListener('keydown',e=>{if(e.key==='Enter')sendLoginLink()});
 document.getElementById('logoutBtn').addEventListener('click',async()=>{await supabaseClient.auth.signOut();cloudUser=null;showAuth(true);authMessage('Você saiu da sua conta.')});
 async function syncCloud(){
