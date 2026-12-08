@@ -89,6 +89,11 @@ nav button{white-space:nowrap}nav button.active{background:#0f3f24}
 <div class="actions"><button id="createQuote">Criar cotação</button></div>
 </div>
 <div class="card">
+<h2>Backup das cotações</h2>
+<p class="muted">Salve uma cópia dos seus dados ou restaure um backup anterior neste aparelho.</p>
+<div class="actions"><button id="backupExport" class="secondary">Baixar backup</button><button id="backupImport" class="secondary">Restaurar backup</button><input id="backupFile" type="file" accept="application/json,.json" class="hidden"></div>
+</div>
+<div class="card">
 <h2>Cotações salvas</h2>
 <div id="quoteList" class="muted">Nenhuma cotação cadastrada.</div>
 </div>
@@ -97,10 +102,13 @@ nav button{white-space:nowrap}nav button.active{background:#0f3f24}
 <label for="productName">Nome do produto</label>
 <div class="row"><input id="productName" placeholder="Digite o produto"><button id="addProduct" class="fit">Adicionar</button></div>
 <div class="muted" style="margin-top:7px">Cadastre fornecedores na aba “Fornecedores”. Para cada produto, preencha os preços disponíveis. O menor fica verde e o maior, vermelho.</div>
+<div id="quoteProgress" class="vendor-totals" style="margin-top:12px"></div>
+<label for="productSearch">Pesquisar produto</label>
+<input id="productSearch" type="search" placeholder="Digite parte do nome do produto...">
 <div id="productTable" style="overflow-x:auto;margin-top:12px"></div>
 <div class="actions no-print">
 <button id="printQuote">Imprimir cotação completa</button><button id="selectForPrint" class="secondary">Selecionar produtos para impressão</button><button id="showCheapestByVendor" class="secondary">Ver menores preços por fornecedor</button>
-<button id="exportXlsx" class="secondary">Exportar Excel (.xlsx)</button>
+<button id="exportXlsx" class="secondary">Exportar Excel (.xlsx)</button><button id="smartBuyList" class="secondary">Lista de compras (menor preço)</button>
 </div>
 </div>
 
@@ -153,12 +161,15 @@ document.getElementById('createQuote').onclick=()=>{try{let n=document.getElemen
 function renderQuotes(){let el=document.getElementById('quoteList');if(!db.quotes.length){el.textContent='Nenhuma cotação cadastrada.';return}el.innerHTML=db.quotes.map(q=>`<div class="item"><div class="itemhead"><div><b>${esc(q.name)}</b><div class="muted">${q.products.length} produto(s)</div></div><div class="actions"><button class="small" data-open="${q.id}">Abrir</button><button class="small danger" data-del="${q.id}">Excluir</button></div></div></div>`).join('');el.querySelectorAll('[data-open]').forEach(b=>b.onclick=()=>openQuote(b.dataset.open));el.querySelectorAll('[data-del]').forEach(b=>b.onclick=()=>{if(confirm('Excluir esta cotação e seus produtos?')){db.quotes=db.quotes.filter(q=>q.id!==b.dataset.del);save();renderQuotes()}})}
 function openQuote(qid){const q=db.quotes.find(x=>x.id===qid);if(!q){toast('Esta cotação não foi encontrada. Atualize a página.');return}currentId=qid;expandedProductIds.clear();document.getElementById('selectionPanel').classList.add('hidden');document.getElementById('cheapestVendorPanel').classList.add('hidden');document.getElementById('editor').classList.remove('hidden');document.getElementById('editorTitle').textContent=q.name;renderProducts();document.getElementById('editor').scrollIntoView({behavior:'smooth'})}
 document.getElementById('closeEditor').onclick=()=>{document.getElementById('editor').classList.add('hidden');currentId=null};
+document.getElementById('productSearch').oninput=()=>{const term=document.getElementById('productSearch').value.trim().toLocaleLowerCase('pt-BR');document.querySelectorAll('#productTable .product-card').forEach(card=>{const name=card.querySelector('.product-card-name')?.textContent||'';card.classList.toggle('hidden',!name.toLocaleLowerCase('pt-BR').includes(term))})};
 document.getElementById('addProduct').onclick=()=>{let n=document.getElementById('productName').value.trim(),q=activeQuote();if(!q)return;if(!n)return toast('Digite o nome do produto.');q.products.push({id:id(),name:n,quantity:1,prices:{}});document.getElementById('productName').value='';save();renderProducts()};
 function renderProducts(){
  let q=activeQuote(),el=document.getElementById('productTable');if(!q)return;
  document.getElementById('editorTitle').textContent=q.name;
  const vendorNote=!db.vendors.length?'<p class="muted">Os produtos estão listados abaixo. Para digitar preços, cadastre pelo menos um fornecedor na aba Fornecedores.</p>':'';
  if(!q.products.length){el.innerHTML='<p class="muted">Nenhum produto nesta cotação.</p>';return}
+ const filled=q.products.filter(p=>availableOffers(p).length>0).length;
+ document.getElementById('quoteProgress').innerHTML='<b>Andamento da cotação</b><div style="margin-top:6px">'+filled+' de '+q.products.length+' produtos com pelo menos um preço informado ('+(q.products.length?Math.round(filled/q.products.length*100):0)+'%)</div><div style="height:9px;background:#dce5dc;border-radius:20px;overflow:hidden;margin-top:7px"><div style="height:100%;width:'+(q.products.length?filled/q.products.length*100:0)+'%;background:#16a34a"></div></div>';
  let html='<div class="product-cards">';
  q.products.forEach(p=>{
   const quantity=Number(p.quantity)>0?Number(p.quantity):1;p.quantity=quantity;
@@ -186,12 +197,15 @@ function renderProducts(){
   html+='<div class="vendor-totals"><b>Total por fornecedor</b>';
   db.vendors.forEach(v=>{
    let sum=q.products.reduce((acc,p)=>{let price=p.prices[v.id],qty=Number(p.quantity)>0?Number(p.quantity):1;return price!==undefined&&price!==''&&Number.isFinite(Number(price))?acc+Number(price)*qty:acc},0);
-   html+='<div class="vendor-total-row"><span>'+esc(v.name)+'</span><b>'+sum.toLocaleString('pt-BR',{style:'currency',currency:'BRL'})+'</b></div>';
+   const cheapestCount=q.products.filter(p=>{const offers=availableOffers(p);return offers.length&&offers.some(o=>o.vendor.id===v.id&&o.price===Math.min(...offers.map(x=>x.price))) }).length;
+   html+='<div class="vendor-total-row"><span>'+esc(v.name)+'<div class="muted">'+cheapestCount+' produto(s) com menor preço</div></span><b>'+sum.toLocaleString('pt-BR',{style:'currency',currency:'BRL'})+'</b></div>';
   });
   html+='</div>';
  }
  el.innerHTML=vendorNote+html;
- el.querySelectorAll('[data-ptoggle]').forEach(b=>b.onclick=()=>{const pid=b.dataset.ptoggle;if(expandedProductIds.has(pid))expandedProductIds.delete(pid);else expandedProductIds.add(pid);renderProducts()});
+ const searchBox=document.getElementById('productSearch'),term=(searchBox.value||'').trim().toLocaleLowerCase('pt-BR');
+ el.querySelectorAll('.product-card').forEach(card=>{const name=card.querySelector('.product-card-name')?.textContent||'';card.classList.toggle('hidden',!name.toLocaleLowerCase('pt-BR').includes(term))});
+ el.querySelectorAll('[data-ptoggle]').forEach(b=>b.onclick=()=>{const pid=b.dataset.ptoggle;if(expandedProductIds.has(pid))expandedProductIds.clear();else{expandedProductIds.clear();expandedProductIds.add(pid)}renderProducts()});
  el.querySelectorAll('[data-pname]').forEach(i=>i.onchange=()=>{let p=q.products.find(p=>p.id===i.dataset.pname);p.name=i.value.trim()||p.name;save();renderProducts()});
  el.querySelectorAll('[data-quantity]').forEach(i=>i.onchange=()=>{let p=q.products.find(p=>p.id===i.dataset.quantity),n=Number(i.value);if(!Number.isFinite(n)||n<=0){i.value=p.quantity||1;return toast('Informe uma quantidade maior que zero.')}p.quantity=n;save();renderProducts()});
  el.querySelectorAll('[data-price]').forEach(i=>i.onchange=()=>{let p=q.products.find(p=>p.id===i.dataset.price),v=i.dataset.vendor;if(i.value==='')delete p.prices[v];else p.prices[v]=i.value;save();renderProducts()});
@@ -307,6 +321,37 @@ document.getElementById('printCheapestVendor').onclick=()=>{
 };
 
 
+
+document.getElementById('smartBuyList').onclick=()=>{
+ const q=activeQuote();if(!q)return;
+ const grouped=new Map();
+ q.products.forEach(p=>{const offers=availableOffers(p).sort((a,b)=>a.price-b.price);if(!offers.length)return;const best=offers[0],qty=Number(p.quantity)>0?Number(p.quantity):1;if(!grouped.has(best.vendor.id))grouped.set(best.vendor.id,{vendor:best.vendor,rows:[]});grouped.get(best.vendor.id).rows.push({name:p.name,quantity:qty,price:best.price,total:best.price*qty})});
+ if(!grouped.size)return toast('Informe ao menos um preço para gerar a lista.');
+ const groups=[...grouped.values()],all=groups.flatMap(g=>g.rows),grand=all.reduce((s,r)=>s+r.total,0),sheet=document.getElementById('printSheet');
+ sheet.innerHTML='<h1>'+esc(q.name)+'</h1><h2>Lista de compras — menor preço por produto</h2><p>Itens separados pelo fornecedor que apresentou o menor preço unitário.</p>'+groups.map(g=>'<h3>'+esc(g.vendor.name)+'</h3><table><thead><tr><th>Produto</th><th>Quantidade</th><th>Preço unitário</th><th>Total</th></tr></thead><tbody>'+g.rows.map(r=>'<tr><td>'+esc(r.name)+'</td><td>'+r.quantity+'</td><td>'+r.price.toLocaleString('pt-BR',{style:'currency',currency:'BRL'})+'</td><td>'+r.total.toLocaleString('pt-BR',{style:'currency',currency:'BRL'})+'</td></tr>').join('')+'</tbody></table><p>Subtotal: <b>'+g.rows.reduce((s,r)=>s+r.total,0).toLocaleString('pt-BR',{style:'currency',currency:'BRL'})+'</b></p>').join('')+'<h3>Total geral: '+grand.toLocaleString('pt-BR',{style:'currency',currency:'BRL'})+'</h3><p>'+all.length+' produto(s) com preço disponível.</p>';
+ document.body.classList.add('print-selection');window.print();document.body.classList.remove('print-selection');
+};
+document.getElementById('backupExport').onclick=()=>{
+ const payload={app:'Cotação Fácil',version:1,createdAt:new Date().toISOString(),data:db};
+ const blob=new Blob([JSON.stringify(payload,null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),a=document.createElement('a');
+ a.href=url;a.download='backup-cotacao-facil-'+new Date().toISOString().slice(0,10)+'.json';a.click();URL.revokeObjectURL(url);toast('Backup baixado com sucesso.');
+};
+document.getElementById('backupImport').onclick=()=>document.getElementById('backupFile').click();
+document.getElementById('backupFile').onchange=async e=>{
+ const file=e.target.files?.[0];if(!file)return;
+ try{const parsed=JSON.parse(await file.text()),data=parsed.data||parsed;
+  if(!data||!Array.isArray(data.quotes)||!Array.isArray(data.vendors))throw new Error('Formato inválido');
+  if(!confirm('Restaurar este backup substituirá as cotações e fornecedores atuais neste aparelho. Deseja continuar?'))return;
+  const previous=db;db=loadBackupData(data);if(!save()){db=previous;return}
+  expandedProductIds.clear();renderQuotes();renderVendors();if(currentId)openQuote(currentId);toast('Backup restaurado com sucesso.');
+ }catch(err){console.error(err);toast('Não foi possível restaurar. Confira se o arquivo é um backup válido.')}
+ finally{e.target.value=''}
+};
+function loadBackupData(data){
+ const vendors=data.vendors.filter(v=>v&&typeof v==='object').map(v=>({...v,id:String(v.id||id()),name:String(v.name||'Fornecedor')}));
+ const quotes=data.quotes.filter(q=>q&&typeof q==='object').map(q=>({...q,id:String(q.id||id()),name:String(q.name||'Cotação sem nome'),products:(Array.isArray(q.products)?q.products:[]).filter(p=>p&&typeof p==='object').map(p=>({...p,id:String(p.id||id()),name:String(p.name||'Produto sem nome'),quantity:Number(p.quantity)>0?Number(p.quantity):1,unit:String(p.unit||'un'),prices:p.prices&&typeof p.prices==='object'&&!Array.isArray(p.prices)?p.prices:{}}))}));
+ return {vendors,quotes};
+}
 document.getElementById('exportXlsx').onclick=exportExcel;
 renderQuotes();renderVendors();
 if('serviceWorker' in navigator && location.protocol.startsWith('http'))navigator.serviceWorker.register('./sw.js').catch(()=>{});
