@@ -172,7 +172,7 @@ async function accessApi(action,code=cloudCode,extra={}){
 }
 async function unlockWithCode(){
  const input=document.getElementById('accessCode'),button=document.getElementById('accessButton'),code=input.value.trim();
- if(!/^\\d{6}$/.test(code))return authMessage('Digite os 6 números do código.',true);
+ if(!/^\d{6}$/.test(code))return authMessage('Digite os 6 números do código.',true);
  button.disabled=true;authMessage('Verificando código e carregando cotações...');
  try{
   const result=await accessApi('get',code);
@@ -186,7 +186,7 @@ async function unlockWithCode(){
  finally{button.disabled=false}
 }
 document.getElementById('accessButton').addEventListener('click',unlockWithCode);
-document.getElementById('accessCode').addEventListener('input',e=>{e.target.value=e.target.value.replace(/\\D/g,'').slice(0,6)});
+document.getElementById('accessCode').addEventListener('input',e=>{e.target.value=e.target.value.replace(/\D/g,'').slice(0,6)});
 document.getElementById('accessCode').addEventListener('keydown',e=>{if(e.key==='Enter')unlockWithCode()});
 document.getElementById('logoutBtn').addEventListener('click',()=>{cloudCode=null;sessionStorage.removeItem('cotacao-facil-access-code');showAuth(true);authMessage('Código desconectado. Digite novamente para acessar.')});
 async function syncCloud(){
