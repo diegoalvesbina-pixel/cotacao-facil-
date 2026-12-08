@@ -218,11 +218,7 @@ supabaseClient.auth.onAuthStateChange((event,session)=>{
  if(session?.user){setTimeout(()=>startCloudSession(session.user),0)}
  else if(event==='SIGNED_OUT'){cloudUser=null;showAuth(true)}
 });
-(async()=>{
- showAuth(true);
- const {data:{session}}=await supabaseClient.auth.getSession();
- if(session?.user)await startCloudSession(session.user);
-})();
+showAuth(true);
 window.addEventListener('online',()=>{if(cloudUser)syncCloud()});
 const DBKEY='cotacao-facil-v1';
 const IMPORT_KEY='cotacao-facil-import-2026-12';
