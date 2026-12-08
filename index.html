@@ -107,7 +107,7 @@ nav button{white-space:nowrap}nav button.active{background:#0f3f24}
 <input id="productSearch" type="search" placeholder="Digite parte do nome do produto...">
 <div id="productTable" style="overflow-x:auto;margin-top:12px"></div>
 <div class="actions no-print">
-<button id="printQuote">Imprimir cotação completa</button><button id="selectForPrint" class="secondary">Selecionar produtos para impressão</button><button id="showCheapestByVendor" class="secondary">Ver menores preços por fornecedor</button>
+<button id="printQuote">Imprimir cotação completa</button><button id="shareQuote" class="secondary">Compartilhar cotação (PDF)</button><button id="selectForPrint" class="secondary">Selecionar produtos para impressão</button><button id="showCheapestByVendor" class="secondary">Ver menores preços por fornecedor</button>
 <button id="exportXlsx" class="secondary">Exportar Excel (.xlsx)</button><button id="smartBuyList" class="secondary">Lista de compras (menor preço)</button>
 </div>
 </div>
@@ -222,6 +222,33 @@ let maxCol=col(Math.max(1,db.vendors.length+1)),sheet='<?xml version="1.0" encod
 let files={'[Content_Types].xml':'<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>','_rels/.rels':'<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>','xl/workbook.xml':'<?xml version="1.0" encoding="UTF-8"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Cotação" sheetId="1" r:id="rId1"/></sheets></workbook>','xl/_rels/workbook.xml.rels':'<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>','xl/worksheets/sheet1.xml':'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'+sheet};
 let blob=zipStore(files),a=document.createElement('a'),url=URL.createObjectURL(blob);a.href=url;a.download=q.name.replace(/[^a-z0-9-_]/gi,'_')+'.xlsx';a.click();URL.revokeObjectURL(url);toast('Arquivo Excel gerado.')}
 document.getElementById('printQuote').onclick=()=>window.print();
+
+document.getElementById('shareQuote').onclick=()=>{
+ const q=activeQuote();if(!q)return;
+ if(!q.products.length)return toast('Esta cotação ainda não tem produtos.');
+ const vendors=db.vendors;
+ const money=n=>Number(n).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
+ const body=q.products.map(p=>{
+  const qty=Number(p.quantity)>0?Number(p.quantity):1;
+  const cells=vendors.map(v=>{
+   const raw=p.prices[v.id],valid=raw!==undefined&&raw!==''&&Number.isFinite(Number(raw));
+   return '<td>'+(valid?money(Number(raw))+'<br><small>Total: '+money(Number(raw)*qty)+'</small>':'—')+'</td>';
+  }).join('');
+  return '<tr><td>'+esc(p.name)+'</td><td>'+qty+' '+esc(p.unit||'un')+'</td>'+cells+'</tr>';
+ }).join('');
+ const totals=vendors.map(v=>{
+  const sum=q.products.reduce((acc,p)=>{const raw=p.prices[v.id],qty=Number(p.quantity)>0?Number(p.quantity):1;return raw!==undefined&&raw!==''&&Number.isFinite(Number(raw))?acc+Number(raw)*qty:acc},0);
+  const count=q.products.filter(p=>p.prices[v.id]!==undefined&&p.prices[v.id]!==''&&Number.isFinite(Number(p.prices[v.id]))).length;
+  return '<tr><td>'+esc(v.name)+'</td><td>'+count+' produto(s) cotado(s)</td><td><b>'+money(sum)+'</b></td></tr>';
+ }).join('');
+ const noVendors=!vendors.length?'<p>Nenhum fornecedor cadastrado nesta cotação.</p>':'';
+ const sheet=document.getElementById('printSheet');
+ sheet.innerHTML='<h1>'+esc(q.name)+'</h1><p>Comparativo de preços por fornecedor</p><p>Gerado em '+new Date().toLocaleString('pt-BR')+'</p>'+noVendors+'<table><thead><tr><th>Produto</th><th>Quantidade</th>'+vendors.map(v=>'<th>'+esc(v.name)+'<br><small>Preço unitário / total</small></th>').join('')+'</tr></thead><tbody>'+body+'</tbody></table><h2 style="margin-top:22px">Resumo por fornecedor</h2><table><thead><tr><th>Fornecedor</th><th>Itens com preço</th><th>Soma dos itens cotados</th></tr></thead><tbody>'+totals+'</tbody></table><p style="margin-top:18px;font-size:11px">Observação: os totais por fornecedor somam apenas os produtos para os quais aquele fornecedor informou preço. Não representam necessariamente uma compra completa.</p><p style="font-size:11px">Cotação Fácil</p>';
+ document.body.classList.add('print-selection');
+ window.print();
+ document.body.classList.remove('print-selection');
+ toast('Relatório pronto. Na impressão, escolha “Salvar como PDF” e depois compartilhe pelo WhatsApp.');
+};
 
 let printChoices={};
 function availableOffers(p){
